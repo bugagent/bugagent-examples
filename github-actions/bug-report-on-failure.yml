@@ -1,0 +1,61 @@
+# bugAgent GitHub Actions — Auto-create bug report on test failure
+#
+# Add BUGAGENT_API_KEY to your repo's Actions secrets.
+# This workflow creates a bugAgent bug report whenever tests fail on main.
+#
+# Docs: https://bugagent.com/api-reference
+
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        id: tests
+        run: npm test
+        continue-on-error: true  # Don't fail the job yet — report first
+
+      - name: Create bugAgent report on failure
+        if: steps.tests.outcome == 'failure'
+        env:
+          BUGAGENT_API_KEY: ${{ secrets.BUGAGENT_API_KEY }}
+        run: |
+          COMMIT_MSG=$(git log -1 --pretty=format:'%s')
+          COMMIT_SHA=$(git rev-parse --short HEAD)
+          BRANCH=${{ github.ref_name }}
+          RUN_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
+          curl -s -X POST https://mcp.bugagent.com/api/bugs \
+            -H "Authorization: Bearer $BUGAGENT_API_KEY" \
+            -H "Content-Type: application/json" \
+            -d "{
+              \"title\": \"CI test failure on ${BRANCH} — ${COMMIT_SHA}\",
+              \"description\": \"## CI Failure\\n\\n**Branch:** ${BRANCH}\\n**Commit:** ${COMMIT_SHA}\\n**Message:** ${COMMIT_MSG}\\n**Run:** ${RUN_URL}\\n\\n## Steps to Reproduce\\n1. Check out commit ${COMMIT_SHA}\\n2. Run \`npm test\`\\n3. Observe failures (see CI log linked above)\",
+              \"severity\": \"s2\",
+              \"type\": \"functional\",
+              \"environment\": {
+                \"os\": \"ubuntu-latest\",
+                \"branch\": \"${BRANCH}\",
+                \"commit\": \"${COMMIT_SHA}\"
+              }
+            }"
+
+      - name: Fail job if tests failed
+        if: steps.tests.outcome == 'failure'
+        run: exit 1
